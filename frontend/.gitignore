@@ -1,0 +1,24 @@
+# 依賴與建置產物
+node_modules
+dist
+dist-ssr
+*.local
+
+# 編輯器與系統檔案
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# 環境變數與紀錄（嚴禁提交任何金鑰）
+.env
+.env.*
+logs
+*.log
+npm-debug.log*

@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+/* 高鐵線上訂票系統 V2 視覺設計 Token */
+@theme {
+  --color-hsr-orange: #EA580C;
+  --color-hsr-orange-hover: #C2410C;
+  --color-hsr-orange-light: #FFF7ED;
+  --color-hsr-orange-border: #FDBA74;
+  --color-hsr-iron: #111827;
+  --color-hsr-iron-soft: #1F2937;
+  --color-hsr-iron-muted: #374151;
+  --font-sans: "Inter", "Noto Sans TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+  }
+}
