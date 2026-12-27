@@ -89,7 +89,7 @@ export function Footer() {
           {health.kind === 'error' && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 font-medium text-red-700 ring-1 ring-red-200">
               <span className="h-2 w-2 rounded-full bg-red-500" />
-              後端連線異常（請確認 127.0.0.1:5000）
+              後端服務連線異常，請稍後重試或確認伺服器狀態
             </span>
           )}
 

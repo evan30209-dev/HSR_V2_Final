@@ -11,6 +11,7 @@ import {
   moneyToCents,
   parsePositiveInt,
   serviceTypeBadgeClass,
+  statusLabel,
 } from '../lib/format';
 import type { CreateBookingResponse, Seat, SeatsData } from '../types';
 
@@ -141,11 +142,21 @@ export function SeatsPage() {
   const [result, setResult] = useState<CreateBookingResponse | null>(null);
 
   const draftRestored = useRef(false);
+  // 以 ref 追蹤最新選位，讓 removed 計算與草稿還原都在 setState updater 之外同步完成
+  const selectedRef = useRef<SelectedSeat[]>([]);
 
-  /** 載入座位圖，並剔除已不可用的已選座位；回傳被剔除的 SeatID */
+  /** 同步更新 ref 與 state（updater 皆為純值，不含副作用） */
+  const updateSelected = useCallback((next: SelectedSeat[]) => {
+    selectedRef.current = next;
+    setSelected(next);
+  }, []);
+
+  /** 載入座位圖，並剔除已不可用的已選座位；回傳被剔除的 SeatID 與最新座位清單 */
   const loadSeats = useCallback(
-    async (opts?: { restoreDraft?: boolean }): Promise<number[]> => {
-      if (tripId === null || originId === null || destinationId === null) return [];
+    async (opts?: { restoreDraft?: boolean }): Promise<{ removed: number[]; seats: Seat[] }> => {
+      if (tripId === null || originId === null || destinationId === null) {
+        return { removed: [], seats: [] };
+      }
       setLoading(true);
       setLoadError(null);
       try {
@@ -157,34 +168,31 @@ export function SeatsPage() {
         setSeatsData(data);
         const availableIds = new Set(data.Seats.filter((s) => s.Available).map((s) => s.SeatID));
 
-        let removed: number[] = [];
-        setSelected((prev) => {
-          let base = prev;
-          if (opts?.restoreDraft && !draftRestored.current) {
-            draftRestored.current = true;
-            const draft = readDraft();
-            if (
-              draft &&
-              draft.tripId === tripId &&
-              draft.originId === originId &&
-              draft.destinationId === destinationId
-            ) {
-              base = draft.seats.slice(0, MAX_SEATS);
-            }
-            clearDraft();
+        let base = selectedRef.current;
+        if (opts?.restoreDraft && !draftRestored.current) {
+          draftRestored.current = true;
+          const draft = readDraft();
+          if (
+            draft &&
+            draft.tripId === tripId &&
+            draft.originId === originId &&
+            draft.destinationId === destinationId
+          ) {
+            base = draft.seats.slice(0, MAX_SEATS);
           }
-          removed = base.filter((s) => !availableIds.has(s.seatId)).map((s) => s.seatId);
-          return base.filter((s) => availableIds.has(s.seatId));
-        });
-        return removed;
+          clearDraft();
+        }
+        const removed = base.filter((s) => !availableIds.has(s.seatId)).map((s) => s.seatId);
+        updateSelected(base.filter((s) => availableIds.has(s.seatId)));
+        return { removed, seats: data.Seats };
       } catch (err) {
         setLoadError(getErrorMessage(err));
-        return [];
+        return { removed: [], seats: [] };
       } finally {
         setLoading(false);
       }
     },
-    [tripId, originId, destinationId],
+    [tripId, originId, destinationId, updateSelected],
   );
 
   useEffect(() => {
@@ -228,20 +236,20 @@ export function SeatsPage() {
     setSubmitError(null);
     setNotice(null);
     setConflictIds((prev) => prev.filter((id) => id !== seat.SeatID));
-    setSelected((prev) => {
-      if (prev.some((s) => s.seatId === seat.SeatID)) {
-        return prev.filter((s) => s.seatId !== seat.SeatID);
-      }
-      if (prev.length >= MAX_SEATS) {
-        setSubmitError(`單筆訂單最多可選 ${MAX_SEATS} 席`);
-        return prev;
-      }
-      return [...prev, { seatId: seat.SeatID, name: '' }];
-    });
+    const prev = selectedRef.current;
+    if (prev.some((s) => s.seatId === seat.SeatID)) {
+      updateSelected(prev.filter((s) => s.seatId !== seat.SeatID));
+      return;
+    }
+    if (prev.length >= MAX_SEATS) {
+      setSubmitError(`單筆訂單最多可選 ${MAX_SEATS} 席`);
+      return;
+    }
+    updateSelected([...prev, { seatId: seat.SeatID, name: '' }]);
   };
 
   const setName = (seatId: number, name: string) => {
-    setSelected((prev) => prev.map((s) => (s.seatId === seatId ? { ...s, name } : s)));
+    updateSelected(selectedRef.current.map((s) => (s.seatId === seatId ? { ...s, name } : s)));
     setNameErrors((prev) => {
       if (!prev[seatId]) return prev;
       const next = { ...prev };
@@ -284,7 +292,7 @@ export function SeatsPage() {
         seats: selected.map((s) => ({ seat_id: s.seatId, passenger_name: s.name.trim() })),
       });
       setResult(res); // 201 flat 物件
-      setSelected([]);
+      updateSelected([]);
       setConflictIds([]);
       void loadSeats();
     } catch (err) {
@@ -292,10 +300,14 @@ export function SeatsPage() {
         const conflict = typeof err.ConflictSeatID === 'number' ? [err.ConflictSeatID] : [];
         setConflictIds(conflict);
         setSubmitError(getErrorMessage(err));
-        const removed = await loadSeats(); // 重抓座位圖，保留仍可用的其他選擇
+        const { removed, seats } = await loadSeats(); // 重抓座位圖，保留仍可用的其他選擇
         if (conflict.length > 0) {
-          setSelected((prev) => prev.filter((s) => !conflict.includes(s.seatId)));
+          updateSelected(selectedRef.current.filter((s) => !conflict.includes(s.seatId)));
         }
+        // 自動切換至衝突席所在車廂（無 ConflictSeatID 時改用被移除的第一席）
+        const focusId = conflict[0] ?? removed[0];
+        const focusSeat = focusId !== undefined ? seats.find((s) => s.SeatID === focusId) : undefined;
+        if (focusSeat) setActiveCar(focusSeat.CarNumber);
         const goneCount = new Set([...removed, ...conflict]).size;
         setNotice(
           goneCount > 0
@@ -350,7 +362,7 @@ export function SeatsPage() {
             </div>
           </div>
           <div className="mt-1 text-xs text-gray-500">
-            共 {result.TicketCount} 張票｜訂單狀態 {result.Status}
+            共 {result.TicketCount} 張票｜訂單狀態 {statusLabel(result.Status)}
           </div>
           <ul className="mt-4 divide-y divide-gray-100 rounded-xl border border-gray-200">
             {result.Tickets.map((t) => (
@@ -461,7 +473,7 @@ export function SeatsPage() {
       {seatsData && layout && (
         <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
           {/* 座位圖 */}
-          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+          <section className="min-w-0 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="車廂切換">
               {cars.map((car) => {
                 const count = selected.filter((s) => seatById.get(s.seatId)?.CarNumber === car).length;
@@ -522,7 +534,7 @@ export function SeatsPage() {
           </section>
 
           {/* 摘要 */}
-          <aside className="h-fit space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:sticky lg:top-20">
+          <aside className="h-fit min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:sticky lg:top-20">
             <h2 className="flex items-center gap-2 text-base font-bold text-gray-900">
               <Ticket className="h-5 w-5 text-hsr-orange" />
               訂票摘要（{selected.length}/{MAX_SEATS}）

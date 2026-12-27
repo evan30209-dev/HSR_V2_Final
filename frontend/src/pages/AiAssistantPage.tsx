@@ -18,6 +18,7 @@ import { Alert } from '../components/ui/Alert';
 import { getErrorMessage } from '../lib/errors';
 import {
   formatDuration,
+  formatDurationFull,
   formatMoney,
   isoToTime,
   serviceTypeBadgeClass,
@@ -651,7 +652,7 @@ function RecommendedTripCard({ trip }: { trip: AiTripCandidate }) {
           </div>
           <div className="flex flex-1 flex-col items-center text-xs text-gray-500">
             <Clock className="mb-0.5 h-3.5 w-3.5 text-hsr-orange" />
-            {formatDuration(mins)}（{mins} 分）
+            {formatDurationFull(mins)}
             <div className="mt-1 h-0.5 w-full bg-hsr-orange/40" />
           </div>
           <div className="text-center">

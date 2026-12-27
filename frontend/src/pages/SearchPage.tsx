@@ -15,7 +15,7 @@ import { getDates, getStations, getTripStops, getTrips } from '../api';
 import { Alert } from '../components/ui/Alert';
 import { getErrorMessage } from '../lib/errors';
 import {
-  formatDuration,
+  formatDurationFull,
   formatMoney,
   serviceTypeBadgeClass,
 } from '../lib/format';
@@ -332,7 +332,7 @@ export function SearchPage() {
                     </div>
                     <div className="flex flex-1 flex-col items-center text-xs text-gray-500">
                       <Clock className="mb-0.5 h-3.5 w-3.5" />
-                      {formatDuration(trip.DurationMinutes)}（{trip.DurationMinutes} 分）
+                      {formatDurationFull(trip.DurationMinutes)}
                       <div className="mt-1 h-px w-full bg-gray-300" />
                     </div>
                     <div className="text-center">

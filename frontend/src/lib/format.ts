@@ -36,6 +36,11 @@ export function formatDuration(minutes: number): string {
   return m === 0 ? `${h} 小時` : `${h} 小時 ${m} 分`;
 }
 
+/** 完整車程文字：< 60 分僅顯示「47 分」；≥ 60 分顯示「X 小時 Y 分（N 分）」 */
+export function formatDurationFull(minutes: number): string {
+  return minutes < 60 ? formatDuration(minutes) : `${formatDuration(minutes)}（${minutes} 分）`;
+}
+
 /** 訂單／車票狀態中文標籤（僅供顯示，送出仍用英文原值） */
 export const STATUS_LABEL: Record<BookingStatus, string> = {
   Confirmed: '有效',

@@ -27,7 +27,8 @@ export function getErrorMessage(err: unknown): string {
     case 'SQL_51006':
       return '班次不存在或尚未開放';
     case 'SQL_51007':
-      return '座位已被預訂，整筆訂單未成立，請重新選位';
+      // 優先顯示後端明確訊息（含車廂與座號），缺少時才用泛用文字
+      return err.error || '座位已被預訂，整筆訂單未成立，請重新選位';
     case 'SQL_51008':
       return '找不到該訂單或車票（可能不屬於本人），已為您重新整理';
     case 'INVALID_STATUS_TRANSITION':
