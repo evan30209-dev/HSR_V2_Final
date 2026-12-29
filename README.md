@@ -1,89 +1,124 @@
-# 高鐵線上訂票系統 V2｜最終後端交接包
+# 台灣高鐵線上訂票模擬系統 V2
 
-版本：V2（2026-12-17，依組員 2026-12-15 交接需求及實際完成的 01–09 階段）。
-擁有獨立 SQL Server 資料庫 HSR_Booking_V2；舊資料庫 HSR_Booking_Final／V1 不在本包、不會被重建。
-本系統為課堂模擬，不是台灣高鐵官方售票服務，無真實金流。
+> **聲明**：本專案為資料庫管理課程期末專題之教學模擬系統，**非台灣高鐵官方售票服務**，所有班次時刻、票價與營運報表均為模擬資料，**不含真實金流、扣款或實際高鐵即時時刻**。
 
-## 給 Jeremy（已完成的電腦）
-目前不須重新執行 SQL、不須重建 .venv、不須重裝套件，也不要把整包覆蓋自己已通過驗收的專題。
-保留目前桌面 HSR_V2\Backend\backend 裡的 .env 與 .venv。把這份 ZIP 與 API 規格書交給前端組員。
-下次開機，在 CMD 執行：
+---
+
+## 系統特色與規模
+
+### 技術架構（前後端分離三層架構）
+- **前端介面層**：React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + React Router v7，所有 API 請求統一走相對路徑 `/api/...` 經 Vite Proxy 轉送至後端。
+- **後端應用層**：Flask（Blueprints 模組化路由）+ Waitress（Windows WSGI 伺服器），採用 JWT（HS256，效期 24 小時）進行身分驗證與 PBKDF2-SHA256 密碼加鹽雜湊。
+- **資料持久層**：pyodbc + ODBC Driver 18 for SQL Server → Microsoft SQL Server Express（獨立資料庫 `HSR_Booking_V2`），將核心訂票、退票、稽核與統計邏輯封裝於預存程序（Stored Procedures）、觸發程序（Triggers）與檢視表（Views）。
+
+### 模擬資料規模
+| 項目 | 規模與規格 |
+|---|---|
+| 資料庫 | `HSR_Booking_V2`（共 9 張關聯式資料表） |
+| 沿線車站 | 12 站（南港 → 左營，支援南下／北上雙向查詢） |
+| 列車與席次 | 6 輛模擬列車、共 3,540 席（每車 12 車廂 × 10 排 = 590 席；標準車廂 3+2、第 6 車商務車廂 2+2 無 B 座） |
+| 模擬營運班表 | 2026-12-01～2026-12-31（31 天，每日 8 班，共 248 班次、2,046 筆停靠紀錄） |
+| RESTful API | 共 17 支 API（涵蓋公開查班、會員認證、訂票退票、AI 智慧助理與站務管理後台） |
+
+### 核心功能亮點
+- **原子多座位訂票與彈性退票**：單筆訂單支援 1–4 席原子建單（`usp_CreateBooking` + `OPENJSON`），由後端依車種、地理站序差與車廂等級計價（前端絕不傳送 `price` 與 `user_id`）；支援單張退票（`usp_CancelTicket`）與整單取消（`usp_CancelBooking`）。
+- **區間重疊防呆與高併發 409 交易鎖**：透過 `vw_ActiveTicketRanges` 區間重疊演算法支援同座位分區間重複售票，並於預存程序交易內鎖定檢查；若發生撞位即整筆 `ROLLBACK` 並回傳 HTTP `409`（`SQL_51007` 與選填 `ConflictSeatID`），前端即時重抓座位圖、自動切換並標示衝突席次且保留其餘可選座位，不自動重送寫入。
+- **Trigger 四態終態鎖死與稽核追蹤**：訂單與車票支援 `Confirmed`、`Completed`、`Cancelled`、`NoShow` 四態；已進入終態後不可逆轉換（回傳 `400 INVALID_STATUS_TRANSITION`），並透過 SQL Trigger 自動寫入 `BookingAuditLog` 紀錄每次建立與狀態異動。
+- **站務營運管理後台（RBAC）**：後端即時查驗資料庫使用者角色（非管理員回傳 `403 FORBIDDEN`），提供「營運分析 Dashboard」（KPI、四態訂單分佈、熱門區間排行、三種車種統計、SQL `HAVING SUM(Price) > 500` 高消費常客榜、最新 10 筆稽核日誌）與「全站訂單管理」（多條件組合篩選、車票明細展開與二次確認終態更新）。
+- **Gemini AI 結構化防幻覺助理**：公開免登入單輪自然語言查詢，僅由 Gemini 透過 JSON Schema 抽取查詢條件，再由 SQL Server 實查真實模擬班次與排序推薦（嚴禁 LLM 自由編造車次、時刻或票價），內建每日呼叫額度限流與併發控制（`429 LLM_QUOTA_EXCEEDED` / `LLM_BUSY`）以及後台即時啟用／暫停開關（`503 LLM_DISABLED`）。
+
+---
+
+## 專案目錄說明
+
+| 目錄 | 用途說明 |
+|---|---|
+| `frontend/` | React + TypeScript + Vite 前端應用程式，包含班次查詢（`/`）、選位與多座位訂票（`/seats`）、我的訂單（`/bookings`）、Gemini AI 智慧助理（`/ai`）、會員認證（`/auth`）與站務營運後台（`/admin`），以及前端開發規範（`docs/RULES.md`）與協作紀錄（`docs/AI_Usage_Log.md`）。 |
+| `backend/` | Flask 後端 API 服務，包含 5 組路由模組（`routes/public.py`、`auth.py`、`bookings.py`、`admin.py`、`ai.py`）、JWT 驗證、SQL Server ODBC 連線層、Gemini 結構化解析服務、環境初始化腳本（`setup_env.py`、`setup_gemini.py`、`check_database.py`）與自動化測試腳本。 |
+| `Database/` | 10 支 SQL Server 建置與驗證腳本，涵蓋資料庫建表、12 月種子排班資料、訂票／退票預存程序、稽核 Trigger、分析 Views、索引建立、10 萬筆效能基準實驗與 SQL 單元測試。 |
+| `Documentation/` | 專題核心技術文件與期末簡報（API 規格書、資料庫設計文件、驗證紀錄與簡報 PDF）。 |
+
+---
+
+## 專題文件與簡報索引
+
+- **期末簡報**：[Documentation/slide.pdf](Documentation/slide.pdf)
+- **前端 API 規格書**：[Documentation/HSR_V2_API_Spec.md](Documentation/HSR_V2_API_Spec.md)
+- **資料庫設計文件**：[Documentation/Database_Design.md](Documentation/Database_Design.md)
+- **系統驗證與測試紀錄**：[Documentation/Verification.md](Documentation/Verification.md)
+- **期末書面報告**：（待補）
+- **專題海報**：（待補）
+- **資料庫 ER 圖**：（待補）
+- **AI 使用揭露報告**：（待補）
+- **系統展示 Demo 影片**：（待補）
+
+---
+
+## 團隊成員與分工
+
+| 成員 | 負責角色 | 主要負責項目 |
+|---|---|---|
+| **賴昱誠** | 前端開發 | 介面實作、API 串接、系統整合與實測 |
+| **林子荃** | 後端／資料庫開發 | SQL Server 結構設計、預存程序、Trigger、Flask API 與 AI 助理 |
+| **吳承濂** | 書面報告 | 報告撰寫、規格整理、AI 使用揭露與資料核對 |
+| **吳羽程** | 專題報告者 | 期末簡報製作、海報整合與上台發表 |
+
+---
+
+## 本機部署與啟動指南
+
+### 環境需求
+- **資料庫**：Windows SQL Server Express（相容性層級 ≥ 130，支援 `OPENJSON` 與 `CREATE OR ALTER`）、SQL Server Management Studio（SSMS）、ODBC Driver 18 for SQL Server
+- **後端**：Python 3.12 以上（本專題測試環境為 Python 3.14）
+- **前端**：Node.js 20 以上與 npm
+
+### 步驟一：建置資料庫（`Database/`）
+於 SSMS 連線至本機 SQL Server 執行個體，依下列順序開啟並執行核心 SQL 腳本：
+
+1. `Database/01_CreateDatabase_V2.sql`（建立 `HSR_Booking_V2` 資料庫與 9 張資料表）
+2. `Database/02_InsertData_V2.sql`（寫入 12 站、6 輛列車、3,540 席、12 月 248 班次與 20 筆示範訂單）
+3. `Database/04_BookingSystem_V2.sql`（建立訂票、單票退票、整單取消預存程序）
+4. `Database/05_BookingAudit_V2.sql`（建立狀態更新預存程序與稽核 Trigger）
+5. `Database/06_Views_V2.sql`（建立班次路線、有效區間與營運分析 Views）
+6. `Database/06_Indexes_V2.sql`（建立查詢效能索引）
+
+> **選用驗證與實驗腳本**：`03_Queries_V2.sql`（基礎查詢驗收）、`04_TestBookingSystem_V2.sql`（訂票交易測試）、`05_TestBookingAudit_V2.sql`（稽核測試）、`06_IndexBenchmark_V2.sql`（10 萬筆索引效能實驗）。
+
+### 步驟二：初始化並啟動後端（`backend/`）
+開啟終端機並切換至 `backend/` 目錄，依序執行：
+
 ```cmd
-cd /d "%USERPROFILE%\Desktop\HSR_V2\Backend\backend"
-.venv\Scripts\python.exe -c "from waitress import serve; from app import app; serve(app, host='127.0.0.1', port=5000)"
-```
-保留伺服器視窗，瀏覽 http://127.0.0.1:5000/api/health。
-不要分享你的 .env、API Key、JWT secret、虛擬環境、真實個資或本機資料庫備份。
-
-## 交接包目錄
-- Database/：十支 V2 SQL（建表、種子資料、查詢、訂票、稽核、Views、Indexes、十萬筆效能及兩支 SQL 測試）。
-- backend/：Flask Blueprints、SQL Server ODBC、JWT、Gemini、設定範本、四支原測試與一支補測工具。
-- Documentation/HSR_V2_API_Spec.md：實際 API 規格、JSON 範例、完整錯誤格式、前端串接方式。
-- Documentation/Database_Design.md：九表 ER 關係、欄位型別、核心演算法及 SQL 摘要。
-- Documentation/Verification.md：驗收結果與限制、實機重測清單。
-
-## 組員的新電腦（只有需要自己獨立跑後端才做）
-### 1. 建立 SQL Server 資料庫
-使用 Windows SQL Server Express、SSMS、ODBC Driver 18、Python 3.14（Jeremy 的既有環境）。
-在 SSMS 連到自己的 SQL Server instance，按以下順序逐支開啟、執行整份 SQL，確認結果或 PASS 再下一支：
-1. 01_CreateDatabase_V2.sql
-2. 02_InsertData_V2.sql
-3. 03_Queries_V2.sql（查詢與種子資料驗收，可選）
-4. 04_BookingSystem_V2.sql
-5. 04_TestBookingSystem_V2.sql（可選，13 項，單人測試環境）
-6. 05_BookingAudit_V2.sql
-7. 05_TestBookingAudit_V2.sql（可選，13 項，單人測試環境）
-8. 06_Views_V2.sql
-9. 06_Indexes_V2.sql
-10. 06_IndexBenchmark_V2.sql（可選，100000 筆暫存效能實驗）
-
-SQL Server 須支援 OPENJSON 與 CREATE OR ALTER（相容性層級 >=130，SQL Server 2016 SP1 或更新）。01、02、04、05、06 Views、06 Indexes 是建置必需，其餘為查詢或驗收。已存在完整資料庫時不必重跑。02 只在全空的九表初始化；如果已有不相容或不完整的資料，不要刪除 V1/V2，先找後端組員處理。03 部分固定空位斷言是針對初始種子資料。SQL 測試請在沒有其他人同時寫入時執行，避免筆數檢查受到干擾。
-
-### 2. Python（開啟解壓縮後 backend 目錄 CMD）
-一行一次：
-```cmd
-py -3.14 -m venv .venv
+python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe setup_env.py
+.venv\Scripts\python.exe setup_gemini.py
 .venv\Scripts\python.exe check_database.py
 ```
-如果 Python Launcher 不能用，以已確認的 Python 版本執行 `python -m venv .venv`。
-預期 DATABASE CHECK: PASS。金鑰尚未設定時，其他 API 仍可使用。
-預設 DB_SERVER=localhost\SQLEXPRESS；不符時執行 `notepad .env`，改成 SSMS 連線的 instance，保留 DB_NAME=HSR_Booking_V2。
-JWT_SECRET_KEY 由 setup_env.py 建立，每台獨立環境自己的 key；同一台電腦重啟請保留。
-DB_AUTH 預設 windows；本機自簽 SQL 憑證使用 DB_TRUST_SERVER_CERTIFICATE=true，正式部署需使用驗證憑證與適當的資料庫權限。
 
-### 3. 選擇性配置 Gemini
-在 Google AI Studio 使用自己的金鑰與有權限的模型；免費額度、模型存取依帳戶，若啟用付費可能產生費用。不要輸入個資、不要傳金鑰給其他人。
-```cmd
-.venv\Scripts\python.exe setup_gemini.py
-```
-貼上金鑰、按 Enter；模型欄 Enter 採預設 gemini-3.5-flash-lite。最終包修正輔助工具允許含點號的金鑰。若仍不適用，直接 `notepad .env` 只修改 GEMINI_API_KEY 與 HSR_GEMINI_MODEL 並儲存。不可傳出 .env。
-無 key 時預設 AI off；配置後重啟，預設 AI on。管理員可關閉。模型預設值可更改，但若更換模型請驗證真實請求。
+- `setup_env.py` 會產生本機 `.env` 與隨機 `JWT_SECRET_KEY`（預設連線 `localhost\SQLEXPRESS` 與 `HSR_Booking_V2`）。
+- `setup_gemini.py` 為選用步驟，用於配置 `GEMINI_API_KEY` 與模型名稱（未設定時 AI 助理預設關閉，一般查詢與訂票功能不受影響）。
+- 確認 `check_database.py` 輸出 `DATABASE CHECK: PASS` 後，使用 Waitress 啟動後端服務：
 
-### 4. 啟動
 ```cmd
 .venv\Scripts\python.exe -c "from waitress import serve; from app import app; serve(app, host='127.0.0.1', port=5000)"
 ```
-此方式是 Jeremy 實際確認成功的入口，保留 CMD 運行；Ctrl+C 停止。
-可用瀏覽器查 http://127.0.0.1:5000/api/health，預期 Status=ok，Database=HSR_Booking_V2，StationCount=12，TripCount=248，SeatCount=3540。設定 Gemini 時 LLMEnabled=true，否則 false。用量起始為 0。
-不使用 V1 的 app.py/ai_app.py/llm_app.py 或 /api/ai/recommend。
 
-### 5. 前端串接
-同機前端建議 Vite proxy，瀏覽器呼叫相對路徑 /api/...，代理轉送 http://127.0.0.1:5000。此後端無跨源 CORS 設定。完整 Vite 範例在 API 文件。
-如果兩台電腦同一可信私有區網，需另行取得組員同意：後端可改 serve(..., host='0.0.0.0', port=5000)，僅允許前端組員的私有區網來源防火牆連入；前端代理目標改成實際後端區網 IP。不同電腦不能把 127.0.0.1 當成彼此地址；不需隧道，不對外網公開。
-課堂模擬帳號（僅本機練習）：test@example.com、demo2@example.com、demo3@example.com / Demo1234!；admin@example.com / Admin1234!。請勿用於任何公共部署。
+啟動後可於瀏覽器開啟 `http://127.0.0.1:5000/api/health`，確認回傳 `Status: "ok"` 與 `Database: "HSR_Booking_V2"`。
 
-### 6. 驗收（第二個 CMD）
+### 步驟三：安裝並啟動前端（`frontend/`）
+另開終端機並切換至 `frontend/` 目錄：
+
 ```cmd
-.venv\Scripts\python.exe test_api.py
-.venv\Scripts\python.exe test_admin_api.py
-.venv\Scripts\python.exe test_ai_offline.py
+npm install
+npm run dev -- --host
 ```
-16/16、12/12、12/12。前兩者會新增唯一標記的模擬歷史訂單，無法當作只讀；請不要無故重跑。
-如同意使用 Gemini 額度，再執行 test_ai_api.py（最多 4 次外部呼叫）。若前五項已 PASS，只需 test_ai_remaining.py 補測 6–8（最多 1 次呼叫；單次計數而非原四次計數驗證）。上游 502 不是必然代表 SQL 故障，勿不停重試。
-注意：此交接包不包含真實資料庫檔案或現有 Windows 專題運行中的資料。SQL 可建立相同模擬種子環境，當前追加的訂單與稽核不會藉由 ZIP 移轉。
 
-## 開發範圍
-九表、六輛、248 班次、12 站、3540 個實體座位、1–4 人原子訂票、單票退票、同座分區間、四態與稽核、管理員統計/API、Gemini 自然語言推薦。
-無前端頁面（由組員開發）、無支付、無真實高鐵時刻、無公共部署、無永久跨行程 AI 配額、無 LLM 多輪對話或向量 RAG。
+前端預設透過 `frontend/vite.config.ts` 將 `/api` 代理轉送至 `http://127.0.0.1:5000`，啟動後即可由瀏覽器開啟終端機顯示之位址（預設 `http://localhost:5173`）。
+
+### 內建課堂測試帳號
+| 角色 | Email | 示範密碼 |
+|---|---|---|
+| 一般會員 | `test@example.com`、`demo2@example.com`、`demo3@example.com` | `Demo1234!` |
+| 站務管理員 | `admin@example.com` | `Admin1234!` |
+
+> **安全提醒**：請勿將 `backend/.env`、真實 `GEMINI_API_KEY`、`JWT_SECRET_KEY`、資料庫密碼或個人隱私資料提交至 Git 儲存庫或對外分享。專案根目錄 `.gitignore` 已設定忽略 `**/.env` 與 `**/.venv/`。
