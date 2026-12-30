@@ -113,6 +113,19 @@ function buildCarLayout(seats: Seat[], business: boolean): CarLayout {
   };
 }
 
+/** 依車廂編號、排數（數值）與座位字母排序，供多座位衝突提示使用 */
+function compareSeatOrder(a: Seat, b: Seat): number {
+  if (a.CarNumber !== b.CarNumber) return a.CarNumber - b.CarNumber;
+  const ma = /^(\d+)([A-Za-z]+)$/.exec(a.SeatNumber);
+  const mb = /^(\d+)([A-Za-z]+)$/.exec(b.SeatNumber);
+  if (ma && mb) {
+    const rowDiff = Number(ma[1]) - Number(mb[1]);
+    if (rowDiff !== 0) return rowDiff;
+    return ma[2].localeCompare(mb[2]);
+  }
+  return a.SeatNumber.localeCompare(b.SeatNumber);
+}
+
 /** 選位與多座位原子訂票頁 */
 export function SeatsPage() {
   const [searchParams] = useSearchParams();
@@ -133,7 +146,7 @@ export function SeatsPage() {
 
   const [selected, setSelected] = useState<SelectedSeat[]>([]);
   const [activeCar, setActiveCar] = useState<number>(1);
-  const [conflictIds, setConflictIds] = useState<number[]>([]);
+  const [conflictSeatIds, setConflictSeatIds] = useState<number[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -197,6 +210,9 @@ export function SeatsPage() {
 
   useEffect(() => {
     if (!paramsValid) return;
+    setConflictSeatIds([]);
+    setSubmitError(null);
+    setNotice(null);
     void loadSeats({ restoreDraft: true });
     // 取得車次號碼與車種作為標頭資訊（失敗不影響選位）
     getTripStops(tripId)
@@ -220,6 +236,7 @@ export function SeatsPage() {
   }, [seatsData]);
 
   const selectedIds = useMemo(() => new Set(selected.map((s) => s.seatId)), [selected]);
+  const conflictSeatIdSet = useMemo(() => new Set(conflictSeatIds), [conflictSeatIds]);
 
   const priceOf = (seat: Seat): number =>
     seatsData
@@ -235,7 +252,7 @@ export function SeatsPage() {
     if (submitting || !seat.Available) return;
     setSubmitError(null);
     setNotice(null);
-    setConflictIds((prev) => prev.filter((id) => id !== seat.SeatID));
+    setConflictSeatIds((prev) => prev.filter((id) => id !== seat.SeatID));
     const prev = selectedRef.current;
     if (prev.some((s) => s.seatId === seat.SeatID)) {
       updateSelected(prev.filter((s) => s.seatId !== seat.SeatID));
@@ -293,27 +310,60 @@ export function SeatsPage() {
       });
       setResult(res); // 201 flat 物件
       updateSelected([]);
-      setConflictIds([]);
+      setConflictSeatIds([]);
       void loadSeats();
     } catch (err) {
       if (isApiError(err) && err.status === 409 && err.code === 'SQL_51007') {
-        const conflict = typeof err.ConflictSeatID === 'number' ? [err.ConflictSeatID] : [];
-        setConflictIds(conflict);
-        setSubmitError(getErrorMessage(err));
-        const { removed, seats } = await loadSeats(); // 重抓座位圖，保留仍可用的其他選擇
-        if (conflict.length > 0) {
-          updateSelected(selectedRef.current.filter((s) => !conflict.includes(s.seatId)));
+        const backendConflict = typeof err.ConflictSeatID === 'number' ? [err.ConflictSeatID] : [];
+        const { removed, seats } = await loadSeats(); // 重抓座位圖，剔除所有已不可用的選擇
+        if (backendConflict.length > 0) {
+          updateSelected(selectedRef.current.filter((s) => !backendConflict.includes(s.seatId)));
         }
-        // 自動切換至衝突席所在車廂（無 ConflictSeatID 時改用被移除的第一席）
-        const focusId = conflict[0] ?? removed[0];
-        const focusSeat = focusId !== undefined ? seats.find((s) => s.SeatID === focusId) : undefined;
-        if (focusSeat) setActiveCar(focusSeat.CarNumber);
-        const goneCount = new Set([...removed, ...conflict]).size;
-        setNotice(
-          goneCount > 0
-            ? '座位圖已更新，已為您移除被占用的座位並保留其他仍可選的座位；請重新確認後再次手動送出。'
-            : '座位圖已更新，請重新確認您的選擇後再次手動送出。',
+
+        // 合併後端回傳的 ConflictSeatID 與本次重抓後消失的席次，全數標示紅框衝突
+        const mergedConflictIds = [...new Set([...backendConflict, ...removed])];
+        setConflictSeatIds(mergedConflictIds);
+
+        const seatLookup = new Map<number, Seat>();
+        (seats.length > 0 ? seats : (seatsData?.Seats ?? [])).forEach((s) =>
+          seatLookup.set(s.SeatID, s),
         );
+        const conflictSeats = mergedConflictIds
+          .map((id) => seatLookup.get(id))
+          .filter((s): s is Seat => s !== undefined)
+          .sort(compareSeatOrder);
+
+        // 單席衝突維持後端精準訊息；多席衝突列出所有衝突車廂與座號
+        if (mergedConflictIds.length > 1 && conflictSeats.length > 1) {
+          const seatLabels = conflictSeats
+            .map((s) => `${s.CarNumber} 車 ${s.SeatNumber}`)
+            .join('、');
+          setSubmitError(
+            `以下座位已被其他旅客預訂：${seatLabels}，整筆訂單已取消，請重新選位`,
+          );
+        } else {
+          setSubmitError(getErrorMessage(err));
+        }
+
+        // 若目前停留的車廂無任何衝突座位，自動切換至第一個衝突座位所在車廂
+        if (conflictSeats.length > 0) {
+          const hasConflictInActiveCar = conflictSeats.some((s) => s.CarNumber === activeCar);
+          if (!hasConflictInActiveCar) {
+            setActiveCar(conflictSeats[0].CarNumber);
+          }
+        }
+
+        // 依剩餘已選席次數區分黃色提示文案
+        const remainingCount = selectedRef.current.length;
+        if (remainingCount === 0) {
+          setNotice('座位圖已更新，您原本選取的座位皆已被占用，請重新點選其他可用座位。');
+        } else if (mergedConflictIds.length > 0) {
+          setNotice(
+            '座位圖已更新，已為您移除被占用的座位並保留其他仍可選的座位；請重新確認後再次手動送出。',
+          );
+        } else {
+          setNotice('座位圖已更新，請重新確認您的選擇後再次手動送出。');
+        }
       } else if (isWriteOutcomeUncertain(err)) {
         setSubmitError(
           `${getErrorMessage(err)}。請先至「我的訂單」確認是否已訂票成功，切勿重複送出。`,
@@ -432,7 +482,10 @@ export function SeatsPage() {
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => void loadSeats()}
+            onClick={() => {
+              setConflictSeatIds([]);
+              void loadSeats();
+            }}
             disabled={loading || submitting}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -621,7 +674,7 @@ export function SeatsPage() {
   function renderSeat(seat: Seat | undefined, slotKey: string) {
     if (!seat) return <span key={slotKey} className="h-10 w-10" />;
     const isSel = selectedIds.has(seat.SeatID);
-    const isConflict = conflictIds.includes(seat.SeatID);
+    const isConflict = conflictSeatIdSet.has(seat.SeatID);
     let cls =
       'border-gray-300 bg-white text-gray-800 hover:border-hsr-orange hover:bg-hsr-orange-light cursor-pointer';
     if (!seat.Available) cls = 'border-gray-200 bg-gray-200 text-gray-400 cursor-not-allowed line-through';
