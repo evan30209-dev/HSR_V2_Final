@@ -36,21 +36,22 @@
 | `frontend/` | React + TypeScript + Vite 前端應用程式，包含班次查詢（`/`）、選位與多座位訂票（`/seats`）、我的訂單（`/bookings`）、Gemini AI 智慧助理（`/ai`）、會員認證（`/auth`）與站務營運後台（`/admin`），以及前端開發規範（`docs/RULES.md`）與協作紀錄（`docs/AI_Usage_Log.md`）。 |
 | `backend/` | Flask 後端 API 服務，包含 5 組路由模組（`routes/public.py`、`auth.py`、`bookings.py`、`admin.py`、`ai.py`）、JWT 驗證、SQL Server ODBC 連線層、Gemini 結構化解析服務、環境初始化腳本（`setup_env.py`、`setup_gemini.py`、`check_database.py`）與自動化測試腳本。 |
 | `Database/` | 10 支 SQL Server 建置與驗證腳本，涵蓋資料庫建表、12 月種子排班資料、訂票／退票預存程序、稽核 Trigger、分析 Views、索引建立、10 萬筆效能基準實驗與 SQL 單元測試。 |
-| `Documentation/` | 專題核心技術文件與期末簡報（API 規格書、資料庫設計文件、驗證紀錄與簡報 PDF）。 |
+| `Documentation/` | 專題核心技術文件、資料庫圖表與期末簡報（API 規格書、資料庫設計文件、驗證紀錄、ER Diagram、Relational Schema 與簡報 PDF）。 |
 
 ---
 
-## 專題文件與簡報索引
+## 專題文件與影片索引
 
-- **期末簡報**：[Documentation/slide.pdf](Documentation/slide.pdf)
-- **前端 API 規格書**：[Documentation/HSR_V2_API_Spec.md](Documentation/HSR_V2_API_Spec.md)
-- **資料庫設計文件**：[Documentation/Database_Design.md](Documentation/Database_Design.md)
-- **系統驗證與測試紀錄**：[Documentation/Verification.md](Documentation/Verification.md)
-- **期末書面報告**：（待補）
-- **專題海報**：（待補）
-- **資料庫 ER 圖**：（待補）
-- **AI 使用揭露報告**：（待補）
-- **系統展示 Demo 影片**：（待補）
+- **系統與 API 規格文件**：
+  - [前端 API 規格書（Documentation/HSR_V2_API_Spec.md）](Documentation/HSR_V2_API_Spec.md)
+  - [資料庫設計文件（Documentation/Database_Design.md）](Documentation/Database_Design.md)
+  - [系統驗證與測試紀錄（Documentation/Verification.md）](Documentation/Verification.md)
+- **期末簡報**：[Documentation/slides.pdf](Documentation/slides.pdf)
+- **資料庫 ER Diagram / Relational Schema**：
+  - ER Diagram：[Documentation/ER model.drawio.png](Documentation/ER%20model.drawio.png)
+  - Relational Schema：[Documentation/schema diagram.drawio.png](Documentation/schema%20diagram.drawio.png)
+- **書面報告**：（待補）
+- **Demo 影片**：（待補）
 
 ---
 
@@ -60,8 +61,8 @@
 |---|---|---|
 | **賴昱誠** | 前端開發 | 介面實作、API 串接、系統整合與實測 |
 | **林子荃** | 後端／資料庫開發 | SQL Server 結構設計、預存程序、Trigger、Flask API 與 AI 助理 |
-| **吳承濂** | 書面報告 | 報告撰寫、規格整理、AI 使用揭露與資料核對 |
-| **吳羽程** | 專題報告者 | 期末簡報製作、海報整合與上台發表 |
+| **吳承濂** | 書面報告 | 書面報告撰寫、規格整理與資料核對 |
+| **吳羽程** | 專題報告者 | 期末簡報製作與上台發表 |
 
 ---
 
